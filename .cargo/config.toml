@@ -1,0 +1,7 @@
+# rustc's bundled rust-lld on Windows MSVC instead of link.exe (zero extra installs), as Rune's
+# own .cargo/config.toml does.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
+
+[target.aarch64-pc-windows-msvc]
+linker = "rust-lld"

@@ -1,0 +1,39 @@
+[package]
+name = "wokeflow"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A phone-shaped desktop window that runs markdown runbooks through the opencode CLI."
+publish = false
+
+[dependencies]
+# Rune is pre-release, so the revision is pinned — never a branch (PLAN-app.md §7.1). Bump it in a
+# commit of its own, and copy ../rune/vendor/* over `vendor/` in the same commit.
+# `tooling` keeps the headless flags (`--snap/--tree/--script/--realtime`) in release builds, so the
+# shipped exe is the one we can actually verify (§6 of the plan) — costs ~3.5 MB of exe.
+rune = { git = "https://github.com/anomalyco/rune", rev = "5035abb8657064401600f66035ad1d40867edf8c", features = ["tooling"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "5035abb8657064401600f66035ad1d40867edf8c", features = ["markdown"] }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "5035abb8657064401600f66035ad1d40867edf8c" }
+serde_json = "1"
+
+# Only to stamp assets/icon.ico into the built .exe (see build.rs).
+[build-dependencies]
+winresource = "0.1"
+
+# Rune vendors patched copies of six crates and a dependency's `[patch]` does not apply to the
+# workspace that depends on it (see ../rune/Cargo.toml), so `vendor/` here holds the same copies.
+# Each keeps its own license files under vendor/<crate>/ (THIRD_PARTY_NOTICES.md).
+[patch.crates-io]
+wgpu-hal = { path = "vendor/wgpu-hal" }
+winit = { path = "vendor/winit" }
+sctk-adwaita = { path = "vendor/sctk-adwaita" }
+parley_engine = { path = "vendor/parley_engine" }
+accesskit_windows = { path = "vendor/accesskit_windows" }
+accesskit_macos = { path = "vendor/accesskit_macos" }
+
+# Same as Rune's own dev profile: line tables only, no debug info for dependencies.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

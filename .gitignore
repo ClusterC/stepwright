@@ -1,0 +1,9 @@
+# The engine's own state and run logs; also provider keys never live here.
+target/
+logs/
+.state/
+
+# Personal runbooks stay out: the repo ships examples only (PLAN-app.md §9.4).
+runbooks/*
+!runbooks/README.md
+!runbooks/*.example.md
