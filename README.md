@@ -67,12 +67,13 @@ build sits in `target\debug`, which has no `engine\` of its own). `STEPWRIGHT_RO
 4. **Log** (top right) shows the raw run log; **Stream** goes back to the cards.
 5. The drawer's footer has three rows:
    - `model: …` and `thinking: …` open **Settings** — the model picker, the thinking level, and
-     appearance (system/light/dark, for that session only).
+     appearance (system/light/dark).
    - `state: …` opens the **State** editor for the selected runbook. **Save** validates the JSON
      first, so a typo never overwrites the file the engine reads.
 
 The drawer also lists **recent runs** (newest first); tapping one opens its log. The remembered
-model and thinking level live in `.state\_model.txt` / `.state\_thinking.txt`.
+model, thinking level and appearance live in `.state\_model.txt`, `.state\_thinking.txt` and
+`.state\_appearance.txt`.
 
 Writing a runbook — front-matter, the `result` contract, and worked examples — is in
 [`runbooks/README.md`](runbooks/README.md).

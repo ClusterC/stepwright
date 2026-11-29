@@ -15,9 +15,9 @@ First public cut. The window, the engine and the runbook contract in one repo.
   run of the same runbook.
 - **Drawer**: runbook list, the remembered model and thinking level, and recent runs from
   `logs/index.jsonl` (tapping one opens its log).
-- **Settings**: the model picker, the thinking level, and appearance (system / light / dark, for
-  the session only). A separate **State** screen edits `.state/<runbook>.json`, validating the
-  JSON before it saves.
+- **Settings**: the model picker, the thinking level, and appearance (system / light / dark,
+  remembered in `.state/_appearance.txt`). A separate **State** screen edits
+  `.state/<runbook>.json`, validating the JSON before it saves.
 - **The engine** (`engine/runner.mjs`): dependency-free Node, runnable as a plain CLI
   (`node engine/runner.mjs`, `node engine/runner.mjs <file>`) or as a GUI backend (`--ui`). The
   contract is [`docs/UI-CONTRACT.md`](docs/UI-CONTRACT.md).
@@ -27,6 +27,14 @@ First public cut. The window, the engine and the runbook contract in one repo.
 - **Docs**: [`README.md`](README.md), [`runbooks/README.md`](runbooks/README.md) (how to write
   one) and two safe example runbooks.
 - **Icon**: `assets/icon.png` / `assets/icon.ico`, stamped into the exe by `build.rs`.
+
+### Fixed
+
+- A release build is now a windowed app (`windows_subsystem`): launching it no longer opens a
+  console window, and the `node` child it spawns is created with `CREATE_NO_WINDOW` so it does not
+  open one either.
+- The appearance picker is remembered across restarts (`.state/_appearance.txt`) instead of
+  resetting to `system` on every launch.
 
 ### Notes
 

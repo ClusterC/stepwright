@@ -6,6 +6,9 @@
 //! kept out of this repo.
 
 #![forbid(unsafe_code)]
+// A release build is a windowed app: without this Windows hands it a console window at every
+// launch. Debug builds keep the console, so `cargo run` still shows stdout.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -131,7 +134,7 @@ fn init() -> App {
         state_edit: TextEdit::default(),
         state_msg: None,
         history: Vec::new(),
-        dark: None,
+        dark: load_appearance(),
     }
 }
 
@@ -149,6 +152,40 @@ fn app_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// The folder holding `runbooks/`, `logs/` and `.state/` — what the engine runs in, so
+/// `STEPWRIGHT_ROOT` wins over `app_dir` (as in `spawn_engine`).
+fn root_dir() -> PathBuf {
+    std::env::var_os("STEPWRIGHT_ROOT").map(PathBuf::from).unwrap_or_else(app_dir)
+}
+
+/// The remembered appearance, beside the engine's own `.state/_model.txt` so it travels with the
+/// runbook folder: `system` | `light` | `dark`.
+fn appearance_file() -> PathBuf {
+    root_dir().join(".state/_appearance.txt")
+}
+
+/// `None` follows the OS — no file yet, or one we don't recognise.
+fn load_appearance() -> Option<bool> {
+    match std::fs::read_to_string(appearance_file()).ok()?.trim() {
+        "dark" => Some(true),
+        "light" => Some(false),
+        _ => None,
+    }
+}
+
+/// A choice that cannot be written is not worth a dialog: the next launch just follows the OS.
+fn save_appearance(dark: Option<bool>) {
+    let path = appearance_file();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, match dark {
+        Some(true) => "dark\n",
+        Some(false) => "light\n",
+        None => "system\n",
+    });
+}
+
 /// `node engine/runner.mjs --ui`, with a thread per line of its NDJSON stdout. The child holds
 /// the read end of stdin, so it exits when the app drops `Engine::stdin`.
 fn spawn_engine(wake: Waker) -> Option<Engine> {
@@ -159,6 +196,13 @@ fn spawn_engine(wake: Waker) -> Option<Engine> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    // A windowed build has no console, so a console child (node) would open one of its own;
+    // CREATE_NO_WINDOW keeps it hidden behind the app.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
     // Runbooks/logs/.state sit beside the app; STEPWRIGHT_ROOT (set by tests) wins.
     if std::env::var_os("STEPWRIGHT_ROOT").is_none() {
         cmd.env("STEPWRIGHT_ROOT", &dir);
@@ -645,7 +689,8 @@ fn settings(s: &App, k: &Kit, layers: &mut Vec<El>) -> El {
 }
 
 /// Light/dark override. `system` (the default) leaves `App::dark` as `None`, so the window keeps
-/// following the OS; the other two force one appearance for every screen.
+/// following the OS; the other two force one appearance for every screen. The pick is written to
+/// `.state/_appearance.txt` (`load_appearance`), so it survives a restart.
 fn appearance(s: &App, k: &Kit) -> El {
     let selected = match s.dark {
         None => 0,
@@ -661,6 +706,7 @@ fn appearance(s: &App, k: &Kit) -> El {
                 2 => Some(true),
                 _ => None,
             };
+            save_appearance(s.dark);
         })
         .build(k)
 }
