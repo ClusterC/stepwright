@@ -67,8 +67,9 @@ build sits in `target\debug`, which has no `engine\` of its own). `STEPWRIGHT_RO
 4. **Log** (top right) shows the raw run log; **Stream** goes back to the cards.
 5. The drawer's footer has three rows:
    - `model: …` and `thinking: …` open **Settings** — the model picker, the thinking level, and
-     appearance (system/light/dark). It themes the app's own content: the window keeps Windows'
-     title bar, so that bar follows Windows' setting, not this pick.
+     appearance (system/light/dark). It themes the app's own content *and* the window's title bar:
+     the bar is Windows' own (caption buttons where Windows puts them), recoloured through DWM to
+     match the pick — system follows Windows' setting.
    - `state: …` opens the **State** editor for the selected runbook. **Save** validates the JSON
      first, so a typo never overwrites the file the engine reads.
 

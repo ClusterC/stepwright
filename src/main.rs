@@ -5,7 +5,9 @@
 //! folder unless `STEPWRIGHT_ROOT` points somewhere else, so the app can drive a runbook folder
 //! kept out of this repo.
 
-#![forbid(unsafe_code)]
+// Deny, not forbid: one helper (`apply_native_bar`) needs a Win32 call, and `forbid` cannot be
+// lifted for it. Everywhere else unsafe stays an error.
+#![deny(unsafe_code)]
 // A release build is a windowed app: without this Windows hands it a console window at every
 // launch. Debug builds keep the console, so `cargo run` still shows stdout.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -14,8 +16,11 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{OnceLock, atomic::{AtomicU8, Ordering}};
 
-use rune::{AppSpec, Cx, El, ScrollSpec, TextEdit, Tx, Waker, WindowOptions, col, row, text};
+use rune::{
+    AppSpec, Cx, El, ScrollSpec, TextEdit, Tx, Waker, WindowHandle, WindowOptions, col, row, text,
+};
 use rune_kit::shell::{
     PaneState, Sidebar, SidebarHeader, SidebarPeek, SidebarRow, SplitView, Toolbar,
 };
@@ -184,6 +189,70 @@ fn save_appearance(dark: Option<bool>) {
         Some(false) => "light\n",
         None => "system\n",
     });
+}
+
+/// The window Rune hands `on_window`. The handle outlives host recreation (Rune refreshes it), so
+/// keeping the first one is enough for a single-window app.
+static WINDOW: OnceLock<WindowHandle> = OnceLock::new();
+/// What `sync_native_bar` last pushed to DWM: 0 nothing yet, 1 light, 2 dark. Reset on every
+/// native window creation, when DWM's own state starts over.
+static NATIVE_DARK: AtomicU8 = AtomicU8::new(0);
+
+// The Win32 calls, gated to Windows so the link line stays clean elsewhere.
+#[cfg(target_os = "windows")]
+#[link(name = "dwmapi")]
+#[allow(unsafe_code)]
+unsafe extern "system" {
+    fn DwmSetWindowAttribute(hwnd: isize, attr: i32, value: *const std::ffi::c_void, size: u32) -> i32;
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "user32")]
+#[allow(unsafe_code)]
+unsafe extern "system" {
+    fn SendMessageW(hwnd: isize, msg: u32, wparam: isize, lparam: isize) -> isize;
+    fn GetForegroundWindow() -> isize;
+}
+
+/// `WM_NCACTIVATE`: redraw the non-client area as active (`1`) or inactive (`0`).
+#[cfg(target_os = "windows")]
+const WM_NCACTIVATE: u32 = 0x0086;
+
+/// Windows draws its own title bar from the *OS* theme, and Rune never forwards the app's
+/// appearance to it (no winit `set_theme` call, no way to reach the window). DWM can, through the
+/// HWND from `on_window`, so a dark app keeps a dark bar. `system` resolves to the OS value
+/// upstream, which is what DWM already shows.
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn apply_native_bar(dark: bool) {
+    let Some(handle) = WINDOW.get() else { return };
+    let value: i32 = i32::from(dark);
+    let _ = handle.with_raw_handle(|w| {
+        let rune::raw_window_handle::RawWindowHandle::Win32(w) = w.as_raw() else { return };
+        let hwnd = w.hwnd.get();
+        unsafe {
+            // `DWMWA_USE_IMMERSIVE_DARK_MODE` is 20 since Windows 10 20H1 and 19 on 1809–1909.
+            if DwmSetWindowAttribute(hwnd, 20, (&raw const value).cast(), 4) < 0 {
+                let _ = DwmSetWindowAttribute(hwnd, 19, (&raw const value).cast(), 4);
+            }
+            // A visible window keeps the caption it last drew and ignores the attribute, so bounce
+            // `WM_NCACTIVATE` — Microsoft's own answer — ending on the real activation state.
+            let active = if GetForegroundWindow() == hwnd { 1 } else { 0 };
+            let _ = SendMessageW(hwnd, WM_NCACTIVATE, 1 - active, 0);
+            let _ = SendMessageW(hwnd, WM_NCACTIVATE, active, 0);
+        }
+    });
+}
+
+fn sync_native_bar(dark: bool) {
+    let want = if dark { 2 } else { 1 };
+    if NATIVE_DARK.swap(want, Ordering::Relaxed) == want {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    apply_native_bar(dark);
+    #[cfg(not(target_os = "windows"))]
+    let _ = dark;
 }
 
 /// `node engine/runner.mjs --ui`, with a thread per line of its NDJSON stdout. The child holds
@@ -508,6 +577,8 @@ impl App {
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = s.dark.unwrap_or_else(|| cx.system_dark());
+    // The native title bar follows the app's appearance, not the OS's (see `apply_native_bar`).
+    sync_native_bar(dark);
     let k = theme::kit(dark);
     let mut layers = Vec::new();
     let main = if s.settings {
@@ -898,8 +969,14 @@ fn main() {
         poll: Some(poll),
         ..AppSpec::new("stepwright", SIZE, init, view)
     })
-    // No `App::titlebar`: the window keeps Windows' own title bar, with its caption buttons
-    // where Windows puts them. The bar follows Windows' light/dark setting, not the app's pick.
+    // Native title bar: Windows draws the caption buttons in their usual place, and DWM repaints
+    // it to the app's appearance (`apply_native_bar`) instead of the OS light/dark setting.
     .window_options(WindowOptions { resizable: false, min_size: Some((320.0, 400.0)), ..Default::default() })
+    // The HWND DWM needs, kept for `apply_native_bar`; the guard resets so the new window's bar
+    // gets the app's appearance again.
+    .on_window(|h| {
+        let _ = WINDOW.set(h.clone());
+        NATIVE_DARK.store(0, Ordering::Relaxed);
+    })
     .run();
 }
