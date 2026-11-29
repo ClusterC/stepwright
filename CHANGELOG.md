@@ -1,6 +1,6 @@
 # Changelog
 
-Notable changes to `wokeflow`. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+Notable changes to `stepwright`. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers are the ones in `Cargo.toml`.
 
 ## [0.1.0] — unreleased

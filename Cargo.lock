@@ -4279,7 +4279,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "wokeflow"
+name = "stepwright"
 version = "0.1.0"
 dependencies = [
  "rune",

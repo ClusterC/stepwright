@@ -1,8 +1,8 @@
-//! wokeflow: a phone-shaped (390×844) desktop window that runs the runbooks in `runbooks/`
+//! stepwright: a phone-shaped (390×844) desktop window that runs the runbooks in `runbooks/`
 //! through the Node engine (`engine/runner.mjs --ui`) and draws its NDJSON events as cards.
 //! PLAN-app.md M2. `cargo run` opens the window; `-- --snap out.png` renders it headless at the
 //! same size. The engine sits in `engine/` beside the app and reads runbooks/logs/.state from that
-//! folder unless `WOKEFLOW_ROOT` points somewhere else, so the app can drive a runbook folder
+//! folder unless `STEPWRIGHT_ROOT` points somewhere else, so the app can drive a runbook folder
 //! kept out of this repo.
 
 #![forbid(unsafe_code)]
@@ -137,7 +137,7 @@ fn init() -> App {
 
 // --- engine ----------------------------------------------------------------
 
-/// The folder the app runs from: the one beside the .exe when packaged (`wokeflow.exe` next to
+/// The folder the app runs from: the one beside the .exe when packaged (`stepwright.exe` next to
 /// `engine/runner.mjs`), else the source tree — a dev build sits in `target/debug`, which has no
 /// `engine/` of its own (PLAN-app.md M5).
 fn app_dir() -> PathBuf {
@@ -159,9 +159,9 @@ fn spawn_engine(wake: Waker) -> Option<Engine> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    // Runbooks/logs/.state sit beside the app; WOKEFLOW_ROOT (set by tests) wins.
-    if std::env::var_os("WOKEFLOW_ROOT").is_none() {
-        cmd.env("WOKEFLOW_ROOT", &dir);
+    // Runbooks/logs/.state sit beside the app; STEPWRIGHT_ROOT (set by tests) wins.
+    if std::env::var_os("STEPWRIGHT_ROOT").is_none() {
+        cmd.env("STEPWRIGHT_ROOT", &dir);
     }
     let mut child = cmd.spawn().ok()?;
     let stdin = child.stdin.take()?;
@@ -486,9 +486,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     } else {
         // The name goes in the *leading* slot, not `Toolbar::title`: the kit spans `title` across
         // the whole band and paints the trailing buttons over it, so "Running…" widening the Run
-        // button pushed "Log" across "wokeflow" at 390 pt. Leading truncates before that.
+        // button pushed "Log" across "stepwright" at 390 pt. Leading truncates before that.
         let t = Toolbar::new().leading(drawer_button(k)).leading(
-            text("wokeflow".to_owned()).font(k.ty.ui_medium).color(k.c.text_base).truncate(),
+            text("stepwright".to_owned()).font(k.ty.ui_medium).color(k.c.text_base).truncate(),
         );
         if s.raw {
             t.trailing(toolbar_button("Stream", false, |s: &mut App| s.raw = false, k))
@@ -786,7 +786,7 @@ fn raw_view(s: &App, k: &Kit) -> El {
 /// Scene data for the headless renders (`--scene run|settings|state`); a real run overwrites it
 /// from the engine's events.
 fn seed(s: &mut App) {
-    s.runbooks = vec!["_selftest.md".to_owned(), "wokeflow.txt".to_owned()];
+    s.runbooks = vec!["_selftest.md".to_owned(), "stepwright.txt".to_owned()];
     s.root = "runbooks".to_owned();
     s.selected = Some(0);
     s.model = "dotblue/deepseek/deepseek-v4.1-flash".to_owned();
@@ -845,7 +845,7 @@ fn main() {
         families: theme::FAMILIES,
         setup: Some(setup),
         poll: Some(poll),
-        ..AppSpec::new("wokeflow", SIZE, init, view)
+        ..AppSpec::new("stepwright", SIZE, init, view)
     })
     .window_options(WindowOptions { resizable: false, min_size: Some((320.0, 400.0)), ..Default::default() })
     .run();

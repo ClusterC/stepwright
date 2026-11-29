@@ -76,7 +76,7 @@ verdict and the `verify` items as the explanation, and must not save state of it
 
 ## Files
 
-Everything is under `root` (`WOKEFLOW_ROOT`, else the engine's own folder):
+Everything is under `root` (`STEPWRIGHT_ROOT`, else the engine's own folder):
 
 | path | contents |
 |---|---|
@@ -95,7 +95,7 @@ stays a real ISO timestamp. A row's log path can be rebuilt from the index line 
 Deleting `.state/` makes runs stateless; deleting `logs/index.jsonl` only loses the delta.
 
 `root` in the `menu` event is what the engine resolved — show it, so a user who set
-`WOKEFLOW_ROOT` can see which folder is being read.
+`STEPWRIGHT_ROOT` can see which folder is being read.
 
 ## Two contracts to keep in mind
 

@@ -1,4 +1,4 @@
-# wokeflow
+# stepwright
 
 A phone-shaped (390 × 844) desktop window that runs markdown **runbooks** through the
 `opencode` CLI, streams every agent step into cards, and only counts a run as done when the
@@ -32,11 +32,11 @@ The `.exe` does **not** bundle Node or opencode: it spawns both.
 ## Install
 
 Download the release archive from [Releases](../../releases) and unzip it — it holds
-`wokeflow.exe` and `engine\runner.mjs`, and you need both. Or build it:
+`stepwright.exe` and `engine\runner.mjs`, and you need both. Or build it:
 
 ```powershell
 cargo build --release
-# target\release\wokeflow.exe
+# target\release\stepwright.exe
 ```
 
 `cargo build` fetches Rune from its git repo at a pinned revision (see `Cargo.toml`), so the
@@ -47,8 +47,8 @@ sit beside it**. The folder that holds both is the app's "root" — the folder i
 from and writes logs into:
 
 ```
-wokeflow\            <- the folder holding the exe; this is the root
-├─ wokeflow.exe
+stepwright\            <- the folder holding the exe; this is the root
+├─ stepwright.exe
 ├─ engine\
 │  └─ runner.mjs     <- required; the exe runs this
 ├─ runbooks\         <- your runbooks (*.md, *.txt)
@@ -57,11 +57,11 @@ wokeflow\            <- the folder holding the exe; this is the root
 ```
 
 If `engine\runner.mjs` is missing, the app falls back to the source tree it was built in (a dev
-build sits in `target\debug`, which has no `engine\` of its own). `WOKEFLOW_ROOT` overrides both.
+build sits in `target\debug`, which has no `engine\` of its own). `STEPWRIGHT_ROOT` overrides both.
 
 ## Use
 
-1. Start `wokeflow.exe`.
+1. Start `stepwright.exe`.
 2. Press the drawer button (top left) and pick a runbook — that is the whole menu.
 3. Press **Run** (top right). Cards stream in; the `verify` card is the verdict.
 4. **Log** (top right) shows the raw run log; **Stream** goes back to the cards.
@@ -80,7 +80,7 @@ Writing a runbook — front-matter, the `result` contract, and worked examples �
 ## Point it at your own runbooks
 
 ```
-WOKEFLOW_ROOT=D:\my\runbooks-folder
+STEPWRIGHT_ROOT=D:\my\runbooks-folder
 ```
 
 The engine reads `runbooks\`, `logs\` and `.state\` from there and keeps them out of this repo,
@@ -116,8 +116,8 @@ config file. Run logs do contain the runbook's own text and the agent's output, 
 The window renders headless, which is how every milestone in `PLAN-app.md` was checked:
 
 ```powershell
-.\target\release\wokeflow.exe --scene running --snap out.png --tree out.json
-.\target\release\wokeflow.exe --scene settings|state|run --snap out.png
+.\target\release\stepwright.exe --scene running --snap out.png --tree out.json
+.\target\release\stepwright.exe --scene settings|state|run --snap out.png
 ```
 
 `--snap`/`--tree`/`--script`/`--realtime` come from the `tooling` feature in `Cargo.toml`, which

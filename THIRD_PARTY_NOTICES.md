@@ -1,6 +1,6 @@
 # Third-party notices
 
-`wokeflow` itself is MIT (see [`LICENSE`](LICENSE)). It builds against the following, whose
+`stepwright` itself is MIT (see [`LICENSE`](LICENSE)). It builds against the following, whose
 licenses are reproduced or preserved as noted.
 
 ## Rune (MIT)

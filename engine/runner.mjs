@@ -14,9 +14,9 @@ import { join, basename, extname, dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 
-// The folder holding runbooks/, logs/ and .state/. WOKEFLOW_ROOT lets a GUI host the engine
+// The folder holding runbooks/, logs/ and .state/. STEPWRIGHT_ROOT lets a GUI host the engine
 // outside this file's folder (the app keeps the engine in engine/ but the runbooks beside it).
-const ROOT = resolve(process.env.WOKEFLOW_ROOT || dirname(fileURLToPath(import.meta.url)));
+const ROOT = resolve(process.env.STEPWRIGHT_ROOT || dirname(fileURLToPath(import.meta.url)));
 const RUNBOOK_DIR = join(ROOT, "runbooks");
 const LOG_DIR = join(ROOT, "logs");
 const STATE_DIR = join(ROOT, ".state");
