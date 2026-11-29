@@ -15,9 +15,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 
-use rune::{AppSpec, Cx, El, ScrollSpec, TextEdit, Tx, Waker, WindowOptions, col, row, text};
+use rune::{AppSpec, Cx, El, ScrollSpec, TextEdit, Titlebar, Tx, Waker, WindowOptions, col, el, row, text};
 use rune_kit::shell::{
-    PaneState, Sidebar, SidebarHeader, SidebarPeek, SidebarRow, SplitView, Toolbar,
+    PaneState, Sidebar, SidebarHeader, SidebarPeek, SidebarRow, SplitView, TOOLBAR_HEIGHT, Toolbar,
 };
 use rune_kit::{
     Badge, Button, Card, Combobox, ComboboxOption, ComboboxState, ControlSize, IconButton,
@@ -550,6 +550,10 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 ))
         }
     };
+    // `App::titlebar` has Rune draw the window's caption buttons over the app's own band, flush
+    // with the top-right corner: keep the band clear of them, past the toolbar's own 12 pt right
+    // padding. 0 where the native frame stays (macOS's traffic lights are at the *leading* edge).
+    let toolbar = toolbar.trailing(el().w((cx.chrome_insets().trailing - 12.0).max(0.0)).a11y_hidden());
     let base = SplitView::new(main)
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, drawer(s, k))
         .sidebar_peek(SidebarPeek::new())
@@ -557,8 +561,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         // the drawer only ever peeks over the stream (PLAN-app.md §3); our own button opens it.
         .hide_sidebar_toggle()
         .toolbar(toolbar)
-        // Windows draws its own titlebar, so no traffic lights overlap the content: 0 keeps the
-        // headless render (which simulates macOS ones) matching the real window.
+        // macOS keeps clear of the traffic lights in the band (`App::titlebar`); on Windows the
+        // caption buttons are at the *trailing* edge (the spacer above), and the headless render
+        // only ever simulates macOS ones, so 0 keeps it matching the real window.
         .titlebar_inset(if cfg!(target_os = "macos") { cx.titlebar_inset() } else { 0.0 })
         .build(k);
     rune_kit::root(base, layers)
@@ -893,6 +898,11 @@ fn main() {
         poll: Some(poll),
         ..AppSpec::new("stepwright", SIZE, init, view)
     })
+    // The window's titlebar is the app's own: Rune takes Windows' native bar away and draws the
+    // three caption buttons over our top band, so the bar takes the app's colours instead of
+    // Windows' app mode (which paints a light bar over a dark app). The band is the toolbar's
+    // height, so the buttons line up with it.
+    .titlebar(Titlebar::new(TOOLBAR_HEIGHT))
     .window_options(WindowOptions { resizable: false, min_size: Some((320.0, 400.0)), ..Default::default() })
     .run();
 }
