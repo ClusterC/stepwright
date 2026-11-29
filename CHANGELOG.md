@@ -9,14 +9,10 @@ First public cut. The window, the engine and the runbook contract in one repo.
 
 ### Added
 
-- **The app** (`src/main.rs`): a 390 × 844, non-resizable window that spawns
-  `node engine/runner.mjs --ui` and draws its NDJSON events as cards — one per step, tool call and
-  text block, a `verify n/n` card, and a `done` card with time/token deltas against the previous
-  run of the same runbook.
-- **Title bar** (`App::titlebar`): the app draws the bar itself, so the band above the window
-  takes the app's colours instead of the light one Windows' app mode painted over a dark app.
-  Rune draws the minimize/maximize/close buttons at the trailing edge, and the toolbar keeps
-  clear of them.
+- **The app** (`src/main.rs`): a 390 × 844, non-resizable window under Windows' own title bar,
+  which spawns `node engine/runner.mjs --ui` and draws its NDJSON events as cards — one per step,
+  tool call and text block, a `verify n/n` card, and a `done` card with time/token deltas against
+  the previous run of the same runbook.
 - **Drawer**: runbook list, the remembered model and thinking level, and recent runs from
   `logs/index.jsonl` (tapping one opens its log).
 - **Settings**: the model picker, the thinking level, and appearance (system / light / dark,

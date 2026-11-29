@@ -15,9 +15,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 
-use rune::{AppSpec, Cx, El, ScrollSpec, TextEdit, Titlebar, Tx, Waker, WindowOptions, col, el, row, text};
+use rune::{AppSpec, Cx, El, ScrollSpec, TextEdit, Tx, Waker, WindowOptions, col, row, text};
 use rune_kit::shell::{
-    PaneState, Sidebar, SidebarHeader, SidebarPeek, SidebarRow, SplitView, TOOLBAR_HEIGHT, Toolbar,
+    PaneState, Sidebar, SidebarHeader, SidebarPeek, SidebarRow, SplitView, Toolbar,
 };
 use rune_kit::{
     Badge, Button, Card, Combobox, ComboboxOption, ComboboxState, ControlSize, IconButton,
@@ -507,7 +507,8 @@ impl App {
 // --- view ------------------------------------------------------------------
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let k = theme::kit(s.dark.unwrap_or_else(|| cx.system_dark()));
+    let dark = s.dark.unwrap_or_else(|| cx.system_dark());
+    let k = theme::kit(dark);
     let mut layers = Vec::new();
     let main = if s.settings {
         settings(s, k, &mut layers)
@@ -520,20 +521,18 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     };
     let toolbar = if s.settings {
         Toolbar::new()
-            .title("Settings")
+            .leading(toolbar_title("Settings", k))
             .trailing(toolbar_button("Done", false, |s: &mut App| s.settings = false, k))
     } else if s.state_view {
         Toolbar::new()
-            .title("State")
+            .leading(toolbar_title("State", k))
             .trailing(toolbar_button("Save", false, |s: &mut App| s.save_state(), k))
             .trailing(toolbar_button("Done", false, |s: &mut App| s.state_view = false, k))
     } else {
         // The name goes in the *leading* slot, not `Toolbar::title`: the kit spans `title` across
         // the whole band and paints the trailing buttons over it, so "Running…" widening the Run
         // button pushed "Log" across "stepwright" at 390 pt. Leading truncates before that.
-        let t = Toolbar::new().leading(drawer_button(k)).leading(
-            text("stepwright".to_owned()).font(k.ty.ui_medium).color(k.c.text_base).truncate(),
-        );
+        let t = Toolbar::new().leading(drawer_button(k)).leading(toolbar_title("stepwright", k));
         if s.raw {
             t.trailing(toolbar_button("Stream", false, |s: &mut App| s.raw = false, k))
         } else {
@@ -550,10 +549,6 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                 ))
         }
     };
-    // `App::titlebar` has Rune draw the window's caption buttons over the app's own band, flush
-    // with the top-right corner: keep the band clear of them, past the toolbar's own 12 pt right
-    // padding. 0 where the native frame stays (macOS's traffic lights are at the *leading* edge).
-    let toolbar = toolbar.trailing(el().w((cx.chrome_insets().trailing - 12.0).max(0.0)).a11y_hidden());
     let base = SplitView::new(main)
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, drawer(s, k))
         .sidebar_peek(SidebarPeek::new())
@@ -561,12 +556,17 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         // the drawer only ever peeks over the stream (PLAN-app.md §3); our own button opens it.
         .hide_sidebar_toggle()
         .toolbar(toolbar)
-        // macOS keeps clear of the traffic lights in the band (`App::titlebar`); on Windows the
-        // caption buttons are at the *trailing* edge (the spacer above), and the headless render
-        // only ever simulates macOS ones, so 0 keeps it matching the real window.
+        // Windows draws its own titlebar, so no traffic lights overlap the content: 0 keeps the
+        // headless render (which simulates macOS ones) matching the real window.
         .titlebar_inset(if cfg!(target_os = "macos") { cx.titlebar_inset() } else { 0.0 })
         .build(k);
     rune_kit::root(base, layers)
+}
+
+/// A screen's name for the toolbar's *leading* slot. `Toolbar::title` centres it across the whole
+/// band, where a trailing button lands on top of it at 390 pt.
+fn toolbar_title(t: &str, k: &Kit) -> El {
+    text(t.to_owned()).font(k.ty.ui_medium).color(k.c.text_base).truncate()
 }
 
 /// The drawer's only way in: `peek` slides the runbook list over the stream without docking it.
@@ -898,11 +898,8 @@ fn main() {
         poll: Some(poll),
         ..AppSpec::new("stepwright", SIZE, init, view)
     })
-    // The window's titlebar is the app's own: Rune takes Windows' native bar away and draws the
-    // three caption buttons over our top band, so the bar takes the app's colours instead of
-    // Windows' app mode (which paints a light bar over a dark app). The band is the toolbar's
-    // height, so the buttons line up with it.
-    .titlebar(Titlebar::new(TOOLBAR_HEIGHT))
+    // No `App::titlebar`: the window keeps Windows' own title bar, with its caption buttons
+    // where Windows puts them. The bar follows Windows' light/dark setting, not the app's pick.
     .window_options(WindowOptions { resizable: false, min_size: Some((320.0, 400.0)), ..Default::default() })
     .run();
 }
