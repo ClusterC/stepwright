@@ -307,11 +307,6 @@ function runRunbook(file, stickyModel, stickyThinking) {
     // --archived: scripted runs should not pile up in the session list.
     const args = ["run", "--auto", "--format", "json", "--archived", "--title", base];
     if (modelArg) args.push("--model", `"${modelArg}"`);
-    const child = spawn("opencode", args, { cwd: ROOT, shell: true });
-    activeChild = child;
-    cancelled = false;
-    child.stdin.write(prompt);
-    child.stdin.end();
 
     const started = Date.now();
     let buf = "", step = 0, tools = 0, inTok = 0, outTok = 0, cost = 0, lastText = "", errors = 0, sessionId = "";
@@ -345,26 +340,60 @@ function runRunbook(file, stickyModel, stickyThinking) {
       }
     }
 
-    child.stdout.on("data", (chunk) => {
-      buf += chunk.toString();
-      let i;
-      while ((i = buf.indexOf("\n")) >= 0) {
-        const line = buf.slice(0, i); buf = buf.slice(i + 1);
-        if (!line.trim()) continue;
-        jsonl.write(line + "\n");
-        handle(line);
-      }
+    // Stream a child's JSON lines into this run's state and log.
+    const pump = (proc) => {
+      proc.stdout.on("data", (chunk) => {
+        buf += chunk.toString();
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, i); buf = buf.slice(i + 1);
+          if (!line.trim()) continue;
+          jsonl.write(line + "\n");
+          handle(line);
+        }
+      });
+      proc.stderr.on("data", (chunk) => process.stderr.write(`${DIM}${chunk}${RESET}`));
+    };
+    // One more `opencode run` streaming into the same state; resolves with its exit code.
+    const again = (extra, input) => new Promise((res) => {
+      const c2 = spawn("opencode", args.concat(extra), { cwd: ROOT, shell: true });
+      activeChild = c2;
+      pump(c2);
+      c2.on("error", () => { activeChild = null; res(-1); });
+      c2.on("close", (n) => { activeChild = null; res(n); });
+      c2.stdin.write(input);
+      c2.stdin.end();
     });
-    child.stderr.on("data", (chunk) => process.stderr.write(`${DIM}${chunk}${RESET}`));
+
+    cancelled = false;
+    const child = spawn("opencode", args, { cwd: ROOT, shell: true });
+    activeChild = child;
+    pump(child);
+    child.stdin.write(prompt);
+    child.stdin.end();
     child.on("error", (err) => { jsonl.end(); activeChild = null; fail(`cannot start opencode: ${err.message}`); resolve(); });
 
-    child.on("close", (code) => {
-      jsonl.end();
+    child.on("close", async (code) => {
       activeChild = null;
+
+      // The prompt demands a trailing `result` block, but a long run can compact that instruction
+      // away and finish without one. Ask the same session once more instead of failing a run that
+      // did the work; if the block is still missing the run fails exactly as before.
+      let res = parseResult(lastText);
+      if (!cancelled && !errors && !(res && Array.isArray(res.verify) && res.verify.length) && sessionId) {
+        console.log(`${DIM}no result block — asking the session for it${RESET}`);
+        lastText = "";
+        code = await again(
+          ["--session", sessionId].concat(modelArg ? ["--model", `"${modelArg}"`] : []),
+          'Your reply did not end with the required ```result block. Reply now with ONLY that fenced "result" block (verify, and state if asked), nothing before or after it.',
+        );
+        res = parseResult(lastText);
+      }
+
+      jsonl.end();
       const ms = Date.now() - started;
 
       // Mandatory verification: the result block decides "correct".
-      const res = parseResult(lastText);
       const verify = res && Array.isArray(res.verify) ? res.verify : [];
       const vPass = verify.filter((x) => x && x.pass).length;
       emit("verify", { items: verify.map((x) => ({ item: (x && x.item) || "(unnamed)", pass: !!(x && x.pass), note: (x && x.note) || "" })) });

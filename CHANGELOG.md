@@ -31,7 +31,9 @@ First public cut. The window, the engine and the runbook contract in one repo.
   contract is [`docs/UI-CONTRACT.md`](docs/UI-CONTRACT.md).
 - **The result contract**: a run only counts as done when the agent's last message ends with a
   fenced `result` block whose `verify` array is non-empty and all `pass: true`; only then is the
-  runbook's `state` saved.
+  runbook's `state` saved. A run that finishes without the block (a long run can compact the
+  instruction away) is asked for it once more in the same session before the verdict, instead of
+  failing work that actually got done.
 - **Docs**: [`README.md`](README.md), [`runbooks/README.md`](runbooks/README.md) (how to write
   one) and two safe example runbooks.
 - **Icon**: `assets/icon.png` / `assets/icon.ico`, stamped into the exe by `build.rs`.

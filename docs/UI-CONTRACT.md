@@ -88,6 +88,12 @@ A run is `ok: true` only when **all** of these hold:
 Otherwise `ok: false` — including "no result block at all". A UI should treat `ok` as the
 verdict and the `verify` items as the explanation, and must not save state of its own.
 
+Before that verdict, if a run ends without a `result` block the engine continues the same session
+once (`opencode run --session <id>`) and asks for the block. Its events stream into the same run
+(the same `run_start`/log, with steps, tools and tokens added to the totals), so the verdict
+reflects both turns. The follow-up is skipped when the run was `cancel`led, when an `error` was
+seen, or when no session id was captured — those runs fail as before.
+
 ## Files
 
 Everything is under `root` (`STEPWRIGHT_ROOT`, else the engine's own folder):
