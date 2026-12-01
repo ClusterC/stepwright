@@ -18,9 +18,9 @@ First public cut. The window, the engine and the runbook contract in one repo.
   `logs/index.jsonl` (tapping one opens its log).
 - **Settings**: the model picker, the thinking level, appearance (system / light / dark,
   remembered in `.state/_appearance.txt`), and two set-once controls — **Reload runbooks**, which
-  re-scans `runbooks/` while keeping the selected runbook by name, and an **archive sessions**
-  toggle that keeps the sessions scripted runs create out of `opencode`'s session list by archiving
-  each one (`a on` / `a off`, remembered in `.state/_archive.txt`, reversible). A separate
+  re-scans `runbooks/` while keeping the selected runbook by name, and a **delete sessions**
+  toggle that removes the sessions scripted runs create from `opencode`'s store after each run
+  (`d on` / `d off`, remembered in `.state/_delete.txt`, on by default). A separate
   **State** screen edits `.state/<runbook>.json`, validating the JSON before it saves.
 - **Stop**: while a run streams the Run button becomes **Stop**; two taps cancel it. Stop kills the
   run's whole process tree (`taskkill /T`), so the agent really dies rather than lingering orphaned,

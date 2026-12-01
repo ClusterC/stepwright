@@ -129,17 +129,16 @@ async function pickModel(current) {
 const loadThinking = () => (existsSync(THINK_FILE) ? readFileSync(THINK_FILE, "utf8").trim() : "");
 function saveThinking(v) { mkdirSync(STATE_DIR, { recursive: true }); writeFileSync(THINK_FILE, v ? v + "\n" : ""); }
 
-// --- archive finished sessions -------------------------------------------
-// `--archived` on `opencode run` does nothing, so the only way to keep runs out of the OpenCode
-// app's session list is to PATCH the session afterwards. Off by default.
-const ARCHIVE_FILE = join(STATE_DIR, "_archive.txt");
-let currentArchive = false;
-const loadArchive = () => existsSync(ARCHIVE_FILE) && readFileSync(ARCHIVE_FILE, "utf8").trim() === "on";
-function saveArchive(on) { mkdirSync(STATE_DIR, { recursive: true }); writeFileSync(ARCHIVE_FILE, on ? "on\n" : ""); }
-function archiveSession(id) {
-  // The CLI is a .cmd, so shell:true; cmd strips bare `"` from the JSON, so wrap and escape it.
-  const data = `"${JSON.stringify({ archived: true }).replace(/"/g, '\\"')}"`;
-  spawnSync("opencode", ["api", "PATCH", `/api/session/${id}`, "--data", data], { shell: true, stdio: "ignore" });
+// --- delete finished sessions --------------------------------------------
+// `--archived` on `opencode run` does nothing, and an archived session still sits in the OpenCode
+// store for good, so the only way a scripted run does not pile up there is to delete its session.
+// On by default: the run's own history is already in logs/. The id comes from the run's NDJSON.
+const DELETE_FILE = join(STATE_DIR, "_delete.txt");
+let currentDelete = true;
+const loadDelete = () => !existsSync(DELETE_FILE) || readFileSync(DELETE_FILE, "utf8").trim() !== "off";
+function saveDelete(on) { mkdirSync(STATE_DIR, { recursive: true }); writeFileSync(DELETE_FILE, on ? "" : "off\n"); }
+function deleteSession(id) {
+  spawnSync("opencode", ["api", "DELETE", `/api/session/${id}`], { shell: true, stdio: "ignore" });
 }
 const variantCache = new Map(); // one `opencode api` spawn per model, not per menu
 function modelVariants(model) {
@@ -194,7 +193,7 @@ async function pickThinking(current) {
 // --- menu -----------------------------------------------------------------
 async function pick() {
   const books = runbooks();
-  emit("menu", { runbooks: books, model: currentModel, thinking: currentThinking, root: ROOT, archive: currentArchive,
+  emit("menu", { runbooks: books, model: currentModel, thinking: currentThinking, root: ROOT, delete: currentDelete,
     ...(UI ? { models: listModels(), variants: modelVariants(currentModel) } : {}) });
   if (!books.length) { console.log(`No runbooks in ${RUNBOOK_DIR} (*${EXTS.join(", *")}).`); return null; }
   console.log(`\n${BOLD}Runbooks${RESET} ${DIM}${RUNBOOK_DIR}${RESET}`);
@@ -218,9 +217,9 @@ async function pick() {
     else currentThinking = t;
     return false;
   }
-  if (UI && (ans.toLowerCase() === "a on" || ans.toLowerCase() === "a off")) {
-    currentArchive = ans.toLowerCase() === "a on";
-    saveArchive(currentArchive);
+  if (UI && (ans.toLowerCase() === "d on" || ans.toLowerCase() === "d off")) {
+    currentDelete = ans.toLowerCase() === "d on";
+    saveDelete(currentDelete);
     return false;
   }
   const n = Number(ans);
@@ -304,8 +303,7 @@ function runRunbook(file, stickyModel, stickyThinking) {
 
     // shell:true launches the npm .cmd/.ps1 shim on Windows; the prompt goes over
     // stdin, and model ids can contain a space so quote them.
-    // --archived: scripted runs should not pile up in the session list.
-    const args = ["run", "--auto", "--format", "json", "--archived", "--title", base];
+    const args = ["run", "--auto", "--format", "json", "--title", base];
     if (modelArg) args.push("--model", `"${modelArg}"`);
 
     const started = Date.now();
@@ -398,8 +396,8 @@ function runRunbook(file, stickyModel, stickyThinking) {
       const vPass = verify.filter((x) => x && x.pass).length;
       emit("verify", { items: verify.map((x) => ({ item: (x && x.item) || "(unnamed)", pass: !!(x && x.pass), note: (x && x.note) || "" })) });
 
-      // Archive the session this run created, so it stays out of the app's session list.
-      if (currentArchive && sessionId) archiveSession(sessionId);
+      // Delete the session this run created, so it does not pile up in the OpenCode store.
+      if (currentDelete && sessionId) deleteSession(sessionId);
 
       if (cancelled) {
         console.log(`\n${YELLOW}■ stopped${RESET} ${DIM}after ${(ms / 1000).toFixed(1)}s · ${step} steps · ${tools} tools · not logged${RESET}`);
@@ -436,7 +434,7 @@ async function main() {
   console.log(`${DIM}opencode runbook runner${RESET}`);
   currentModel = loadModel();
   currentThinking = loadThinking();
-  currentArchive = loadArchive();
+  currentDelete = loadDelete();
   const arg = process.argv.slice(2).find((a) => !a.startsWith("--"));
   if (arg) {
     if (!existsSync(arg)) { console.log(`${RED}file not found: ${arg}${RESET}`); emit("error", { message: `file not found: ${arg}` }); rl.close(); return; }

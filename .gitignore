@@ -3,6 +3,10 @@ target/
 logs/
 .state/
 
+# Build output: the release workflow rebuilds these from source on a tag.
+dist/
+/stepwright-*.zip
+
 # Personal runbooks stay out: the repo ships examples only (PLAN-app.md §9.4).
 runbooks/*
 !runbooks/README.md

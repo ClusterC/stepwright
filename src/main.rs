@@ -93,8 +93,8 @@ struct App {
     selected: Option<String>,
     model: String,
     thinking: String,
-    /// Archive each finished run's OpenCode session so it stays out of the app's session list.
-    archive: bool,
+    /// Delete each finished run's OpenCode session so it does not pile up in the session list.
+    delete: bool,
     blocks: Vec<Block>,
     verify: Vec<Verify>,
     summary: Option<Summary>,
@@ -131,7 +131,7 @@ fn init() -> App {
         selected: None,
         model: String::new(),
         thinking: String::new(),
-        archive: false,
+        delete: true,
         blocks: Vec::new(),
         verify: Vec::new(),
         summary: None,
@@ -348,7 +348,7 @@ fn apply(s: &mut App, v: &Value) {
             s.models = string_list(v, "models");
             s.variants = string_list(v, "variants");
             s.root = field(v, "root");
-            s.archive = v["archive"].as_bool().unwrap_or(false);
+            s.delete = v["delete"].as_bool().unwrap_or(true);
             // Selection is by name: a reload that adds or reorders runbooks keeps the same runbook.
             if s.selected.as_deref().map_or(true, |n| !s.runbooks.iter().any(|r| r == n)) {
                 s.selected = s.runbooks.first().cloned();
@@ -542,11 +542,11 @@ impl App {
         self.send("cancel");
     }
 
-    /// Flip the "archive sessions" toggle and tell the engine to remember it.
-    fn toggle_archive(&mut self) {
-        let want = !self.archive;
-        if self.send(&format!("a {}", if want { "on" } else { "off" })) {
-            self.archive = want;
+    /// Flip the "delete sessions" toggle and tell the engine to remember it.
+    fn toggle_delete(&mut self) {
+        let want = !self.delete;
+        if self.send(&format!("d {}", if want { "on" } else { "off" })) {
+            self.delete = want;
         }
     }
 
@@ -776,7 +776,7 @@ fn drawer(s: &App, k: &Kit) -> El {
     let think_row = SidebarRow::new(format!("thinking: {}", level(&s.thinking)))
         .height(44.0)
         .on_select(open_settings);
-    // M4: the state editor's way in, next to the model/thinking rows. Reload and the archive
+    // M4: the state editor's way in, next to the model/thinking rows. Reload and the delete
     // toggle live on the Settings screen (they're set-once, not per-run).
     let state_row = SidebarRow::new(format!("state: {}", s.selected.as_deref().unwrap_or("—")))
         .height(44.0)
@@ -791,7 +791,7 @@ fn drawer(s: &App, k: &Kit) -> El {
 
 /// M3: full-screen settings (PLAN-app.md §3: popover anchors don't fit at 390 pt, so the choice
 /// gets its own screen): model/thinking, appearance, and the two set-once controls — reload
-/// runbooks and the archive-sessions toggle. Values go back to the engine as `m`/`t`/`a`/`r` lines.
+/// runbooks and the delete-sessions toggle. Values go back to the engine as `m`/`t`/`d`/`r` lines.
 fn settings(s: &App, k: &Kit, layers: &mut Vec<El>) -> El {
     let options: Vec<ComboboxOption> =
         s.models.iter().map(|m| ComboboxOption::new(m.clone(), m.clone())).collect();
@@ -825,10 +825,10 @@ fn settings(s: &App, k: &Kit, layers: &mut Vec<El>) -> El {
         .expanded(true)
         .on_press(|a: &mut App| { a.send("r"); })
         .build(k);
-    // Keep finished runs out of the OpenCode app's session list (the engine archives them).
-    let archive = Switch::new(s.archive)
-        .label("archive sessions")
-        .on_toggle(|a: &mut App| a.toggle_archive())
+    // Keep finished runs out of the OpenCode store (the engine deletes them).
+    let delete = Switch::new(s.delete)
+        .label("delete sessions")
+        .on_toggle(|a: &mut App| a.toggle_delete())
         .build(k);
 
     let body = col()
@@ -845,7 +845,7 @@ fn settings(s: &App, k: &Kit, layers: &mut Vec<El>) -> El {
         .child(text("runbooks".to_owned()).font(k.ty.small).color(k.c.text_muted))
         .child(col().key("reload-runbooks").child(reload))
         .child(text("sessions".to_owned()).font(k.ty.small).color(k.c.text_muted))
-        .child(col().padding(4.0).key("archive-toggle").child(archive));
+        .child(col().padding(4.0).key("delete-toggle").child(delete));
     col().key("settings-scroll").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(body)
 }
 
