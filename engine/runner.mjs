@@ -36,13 +36,30 @@ const DIM = c(2), BOLD = c(1), CYAN = c(36), GREEN = c(32), RED = c(31), YELLOW 
 
 const rl = createInterface({ input: process.stdin, output: UI ? process.stderr : process.stdout });
 let closed = false;
-rl.on("close", () => { closed = true; });
+rl.on("close", () => { closed = true; if (activeChild) cancelRun(); });
 let askId = 0;
+
+// Stop: `cancel` on stdin (or stdin closing, i.e. the app died) kills the running child's whole
+// process tree — a plain child.kill() leaves the `opencode` grandchild running on Windows.
+let activeChild = null;
+let cancelled = false;
+function killTree(child) {
+  if (!child || !child.pid) return;
+  if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  else { try { child.kill("SIGKILL"); } catch { /* already gone */ } }
+}
+function cancelRun() { cancelled = true; killTree(activeChild); }
 const ask = (q) => {
   if (closed) return Promise.resolve(null);
   emit("ask", { id: ++askId, prompt: q });
   return new Promise((res) => rl.question(q, res));
 };
+
+// During a run no question is pending, so readline emits `line`: `cancel` stops the run. Menu
+// answers arrive through `ask`'s question callback instead, so they never reach here.
+rl.on("line", (line) => {
+  if (line.trim().toLowerCase() === "cancel" && activeChild) cancelRun();
+});
 
 function runbooks() {
   if (!existsSync(RUNBOOK_DIR)) return [];
@@ -111,6 +128,19 @@ async function pickModel(current) {
 // (low/medium/high, sometimes max). Stored separately from the model id.
 const loadThinking = () => (existsSync(THINK_FILE) ? readFileSync(THINK_FILE, "utf8").trim() : "");
 function saveThinking(v) { mkdirSync(STATE_DIR, { recursive: true }); writeFileSync(THINK_FILE, v ? v + "\n" : ""); }
+
+// --- archive finished sessions -------------------------------------------
+// `--archived` on `opencode run` does nothing, so the only way to keep runs out of the OpenCode
+// app's session list is to PATCH the session afterwards. Off by default.
+const ARCHIVE_FILE = join(STATE_DIR, "_archive.txt");
+let currentArchive = false;
+const loadArchive = () => existsSync(ARCHIVE_FILE) && readFileSync(ARCHIVE_FILE, "utf8").trim() === "on";
+function saveArchive(on) { mkdirSync(STATE_DIR, { recursive: true }); writeFileSync(ARCHIVE_FILE, on ? "on\n" : ""); }
+function archiveSession(id) {
+  // The CLI is a .cmd, so shell:true; cmd strips bare `"` from the JSON, so wrap and escape it.
+  const data = `"${JSON.stringify({ archived: true }).replace(/"/g, '\\"')}"`;
+  spawnSync("opencode", ["api", "PATCH", `/api/session/${id}`, "--data", data], { shell: true, stdio: "ignore" });
+}
 const variantCache = new Map(); // one `opencode api` spawn per model, not per menu
 function modelVariants(model) {
   if (!model) return [];
@@ -164,7 +194,7 @@ async function pickThinking(current) {
 // --- menu -----------------------------------------------------------------
 async function pick() {
   const books = runbooks();
-  emit("menu", { runbooks: books, model: currentModel, thinking: currentThinking, root: ROOT,
+  emit("menu", { runbooks: books, model: currentModel, thinking: currentThinking, root: ROOT, archive: currentArchive,
     ...(UI ? { models: listModels(), variants: modelVariants(currentModel) } : {}) });
   if (!books.length) { console.log(`No runbooks in ${RUNBOOK_DIR} (*${EXTS.join(", *")}).`); return null; }
   console.log(`\n${BOLD}Runbooks${RESET} ${DIM}${RUNBOOK_DIR}${RESET}`);
@@ -173,6 +203,7 @@ async function pick() {
   console.log(`  ${CYAN}t${RESET}) thinking  ${DIM}${currentThinking || "default"}${RESET}`);
   const ans = ((await ask(`\nPick a number (or filename), ${BOLD}m${RESET} model, ${BOLD}t${RESET} thinking, ${BOLD}q${RESET} to quit: `)) ?? "").trim();
   if (!ans || ans.toLowerCase() === "q") return null;
+  if (ans.toLowerCase() === "r") return false;                 // reload: re-scan and re-emit the menu
   if (ans.toLowerCase() === "m") { currentModel = await pickModel(currentModel); return false; }
   if (ans.toLowerCase() === "t") { currentThinking = await pickThinking(currentThinking); return false; }
   if (UI && ans.toLowerCase().startsWith("m ")) {
@@ -185,6 +216,11 @@ async function pick() {
     const t = setThinkingLine(ans.slice(2).trim());
     if (t === null) { console.log(`${RED}unknown thinking level${RESET}`); emit("error", { message: `unknown thinking level: ${ans.slice(2).trim()}` }); }
     else currentThinking = t;
+    return false;
+  }
+  if (UI && (ans.toLowerCase() === "a on" || ans.toLowerCase() === "a off")) {
+    currentArchive = ans.toLowerCase() === "a on";
+    saveArchive(currentArchive);
     return false;
   }
   const n = Number(ans);
@@ -221,6 +257,14 @@ function lastRun(base) {
 }
 const pct = (now, old) => (!old ? "n/a" : `${now - old >= 0 ? "+" : ""}${(((now - old) / old) * 100).toFixed(0)}%`);
 
+// A run that never started still ends like one: verify (empty) then done, so a UI clears "running".
+function fail(message) {
+  console.log(`\n${RED}✗ ${message}${RESET}`);
+  emit("error", { message });
+  emit("verify", { items: [] });
+  emit("done", { ok: false, stopped: false, ms: 0, inTok: 0, outTok: 0, cost: 0, delta: null });
+}
+
 function runRunbook(file, stickyModel, stickyThinking) {
   return new Promise((resolve) => {
     const base = basename(file, extname(file));
@@ -229,7 +273,7 @@ function runRunbook(file, stickyModel, stickyThinking) {
     mkdirSync(STATE_DIR, { recursive: true });
 
     let rb;
-    try { rb = parseRunbook(file); } catch (err) { console.log(`\n${RED}✗ cannot read ${file}: ${err.message}${RESET}`); emit("error", { message: `cannot read ${file}: ${err.message}` }); return resolve(); }
+    try { rb = parseRunbook(file); } catch (err) { fail(`cannot read ${file}: ${err.message}`); return resolve(); }
     const model = rb.model || stickyModel;
     const modelArg = model && stickyThinking && !model.includes("#") ? `${model}#${stickyThinking}` : model;
     const prevState = loadState(base);
@@ -264,17 +308,20 @@ function runRunbook(file, stickyModel, stickyThinking) {
     const args = ["run", "--auto", "--format", "json", "--archived", "--title", base];
     if (modelArg) args.push("--model", `"${modelArg}"`);
     const child = spawn("opencode", args, { cwd: ROOT, shell: true });
+    activeChild = child;
+    cancelled = false;
     child.stdin.write(prompt);
     child.stdin.end();
 
     const started = Date.now();
-    let buf = "", step = 0, tools = 0, inTok = 0, outTok = 0, cost = 0, lastText = "", errors = 0;
+    let buf = "", step = 0, tools = 0, inTok = 0, outTok = 0, cost = 0, lastText = "", errors = 0, sessionId = "";
     const seen = new Set();
 
     function handle(line) {
       let ev;
       try { ev = JSON.parse(line); } catch { console.log(`${DIM}${line}${RESET}`); return; }
       const p = ev.part || {};
+      if (ev.sessionID) sessionId = ev.sessionID;
       if (ev.type === "step_start") {
         console.log(`\n${BOLD}▸ step ${++step}${RESET}`);
         emit("block", { kind: "step", n: step });
@@ -309,10 +356,11 @@ function runRunbook(file, stickyModel, stickyThinking) {
       }
     });
     child.stderr.on("data", (chunk) => process.stderr.write(`${DIM}${chunk}${RESET}`));
-    child.on("error", (err) => { jsonl.end(); console.log(`\n${RED}✗ cannot start opencode: ${err.message}${RESET}`); emit("error", { message: `cannot start opencode: ${err.message}` }); resolve(); });
+    child.on("error", (err) => { jsonl.end(); activeChild = null; fail(`cannot start opencode: ${err.message}`); resolve(); });
 
     child.on("close", (code) => {
       jsonl.end();
+      activeChild = null;
       const ms = Date.now() - started;
 
       // Mandatory verification: the result block decides "correct".
@@ -320,6 +368,17 @@ function runRunbook(file, stickyModel, stickyThinking) {
       const verify = res && Array.isArray(res.verify) ? res.verify : [];
       const vPass = verify.filter((x) => x && x.pass).length;
       emit("verify", { items: verify.map((x) => ({ item: (x && x.item) || "(unnamed)", pass: !!(x && x.pass), note: (x && x.note) || "" })) });
+
+      // Archive the session this run created, so it stays out of the app's session list.
+      if (currentArchive && sessionId) archiveSession(sessionId);
+
+      if (cancelled) {
+        console.log(`\n${YELLOW}■ stopped${RESET} ${DIM}after ${(ms / 1000).toFixed(1)}s · ${step} steps · ${tools} tools · not logged${RESET}`);
+        emit("done", { ok: false, stopped: true, ms, inTok, outTok, cost, delta: null });
+        resolve();
+        return;
+      }
+
       if (verify.length) {
         console.log(`\n${BOLD}verify${RESET} ${vPass === verify.length ? GREEN : RED}${vPass}/${verify.length} pass${RESET}`);
         verify.forEach((x) => console.log(`  ${x && x.pass ? GREEN + "✓" : RED + "✗"}${RESET} ${x && x.item ? x.item : "(unnamed)"}${x && x.note ? ` ${DIM}— ${short(x.note)}${RESET}` : ""}`));
@@ -338,7 +397,7 @@ function runRunbook(file, stickyModel, stickyThinking) {
       console.log(`${DIM}log: logs/${base}-${ts}.jsonl${RESET}`);
 
       appendFileSync(INDEX_FILE, JSON.stringify({ ts: startedAt, runbook: base, model: modelArg || "default", ms, inTok, outTok, exit: code, verify: `${vPass}/${verify.length}`, ok }) + "\n");
-      emit("done", { ok, ms, inTok, outTok, cost, delta: prevRun ? { time: pct(ms, prevRun.ms), tokens: pct(inTok + outTok, prevRun.inTok + prevRun.outTok) } : null });
+      emit("done", { ok, stopped: false, ms, inTok, outTok, cost, delta: prevRun ? { time: pct(ms, prevRun.ms), tokens: pct(inTok + outTok, prevRun.inTok + prevRun.outTok) } : null });
       resolve();
     });
   });
@@ -348,6 +407,7 @@ async function main() {
   console.log(`${DIM}opencode runbook runner${RESET}`);
   currentModel = loadModel();
   currentThinking = loadThinking();
+  currentArchive = loadArchive();
   const arg = process.argv.slice(2).find((a) => !a.startsWith("--"));
   if (arg) {
     if (!existsSync(arg)) { console.log(`${RED}file not found: ${arg}${RESET}`); emit("error", { message: `file not found: ${arg}` }); rl.close(); return; }

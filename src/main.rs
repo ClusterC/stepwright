@@ -26,7 +26,7 @@ use rune_kit::shell::{
 };
 use rune_kit::{
     Badge, Button, Card, Combobox, ComboboxOption, ComboboxState, ControlSize, IconButton,
-    IconButtonVariant, Kit, Markdown, SegmentedControl, TextArea,
+    IconButtonVariant, Kit, Markdown, SegmentedControl, Switch, TextArea,
 };
 use rune_theme_opencode as theme;
 use serde_json::Value;
@@ -57,6 +57,8 @@ struct Verify {
 
 struct Summary {
     ok: bool,
+    /// The run was stopped by the user, not run to completion; the card reads "stopped".
+    stopped: bool,
     ms: u64,
     in_tok: u64,
     out_tok: u64,
@@ -87,9 +89,12 @@ struct App {
     sidebar: PaneState,
     runbooks: Vec<String>,
     root: String,
-    selected: Option<usize>,
+    /// The chosen runbook's file name (not its index), so a reload that reorders the list keeps it.
+    selected: Option<String>,
     model: String,
     thinking: String,
+    /// Archive each finished run's OpenCode session so it stays out of the app's session list.
+    archive: bool,
     blocks: Vec<Block>,
     verify: Vec<Verify>,
     summary: Option<Summary>,
@@ -98,6 +103,10 @@ struct App {
     raw_text: Option<String>,
     raw: bool,
     running: bool,
+    /// A Stop tap armed but not confirmed: the clock time it lapses (`poll` disarms it).
+    stop_due: Option<f64>,
+    /// `cancel` sent, waiting for `done`.
+    stopping: bool,
     engine: Option<Engine>,
     /// M3: the model/thinking picker screen and what the engine said the choices are.
     settings: bool,
@@ -122,6 +131,7 @@ fn init() -> App {
         selected: None,
         model: String::new(),
         thinking: String::new(),
+        archive: false,
         blocks: Vec::new(),
         verify: Vec::new(),
         summary: None,
@@ -130,6 +140,8 @@ fn init() -> App {
         raw_text: None,
         raw: false,
         running: false,
+        stop_due: None,
+        stopping: false,
         engine: None,
         settings: false,
         models: Vec::new(),
@@ -306,7 +318,12 @@ fn setup(s: &mut App, wake: Waker) {
     s.engine = spawn_engine(wake);
 }
 
-fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
+fn poll(s: &mut App, clock: f64, _: &mut Tx) -> bool {
+    // A Stop tap that was never confirmed lapses when its deadline passes (armed in `arm_stop`).
+    let lapsed = matches!(s.stop_due, Some(due) if clock >= due);
+    if lapsed {
+        s.stop_due = None;
+    }
     let mut events = Vec::new();
     if let Some(e) = &s.engine {
         while let Ok(v) = e.rx.try_recv() {
@@ -316,7 +333,7 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
     for v in &events {
         apply(s, v);
     }
-    !events.is_empty()
+    !events.is_empty() || lapsed
 }
 
 fn apply(s: &mut App, v: &Value) {
@@ -331,8 +348,10 @@ fn apply(s: &mut App, v: &Value) {
             s.models = string_list(v, "models");
             s.variants = string_list(v, "variants");
             s.root = field(v, "root");
-            if s.selected.is_none() && !s.runbooks.is_empty() {
-                s.selected = Some(0);
+            s.archive = v["archive"].as_bool().unwrap_or(false);
+            // Selection is by name: a reload that adds or reorders runbooks keeps the same runbook.
+            if s.selected.as_deref().map_or(true, |n| !s.runbooks.iter().any(|r| r == n)) {
+                s.selected = s.runbooks.first().cloned();
             }
             load_history(s);
         }
@@ -344,6 +363,8 @@ fn apply(s: &mut App, v: &Value) {
             s.raw = false;
             s.raw_text = None;
             s.running = true;
+            s.stop_due = None;
+            s.stopping = false;
             s.log = v["log"].as_str().map(str::to_owned);
             s.sidebar.set_open(false);
         }
@@ -378,8 +399,11 @@ fn apply(s: &mut App, v: &Value) {
         }
         "done" => {
             s.running = false;
+            s.stop_due = None;
+            s.stopping = false;
             s.summary = Some(Summary {
                 ok: v["ok"].as_bool().unwrap_or(false),
+                stopped: v["stopped"].as_bool().unwrap_or(false),
                 ms: v["ms"].as_u64().unwrap_or(0),
                 in_tok: v["inTok"].as_u64().unwrap_or(0),
                 out_tok: v["outTok"].as_u64().unwrap_or(0),
@@ -389,8 +413,9 @@ fn apply(s: &mut App, v: &Value) {
             load_history(s);
         }
         "error" => {
+            // Not necessarily fatal (a tool can fail mid-run and the agent recovers), so this does
+            // not end the run — `done` does. A failed start emits `done` too (engine `fail`).
             s.error = Some(field(v, "message"));
-            s.running = false;
         }
         _ => {}
     }
@@ -481,12 +506,13 @@ impl App {
         }
     }
 
-    /// Runs the menu's number `index` (0-based here; the engine's menu is 1-based).
-    fn start(&mut self, index: usize) {
+    /// Runs the runbook by its file name (the engine's menu accepts an exact name), so reloading
+    /// the list never sends the wrong runbook.
+    fn start(&mut self, name: String) {
         if self.running {
             return;
         }
-        if !self.send(&(index + 1).to_string()) {
+        if !self.send(&name) {
             self.error = Some("engine not running (node engine/runner.mjs --ui)".to_owned());
             return;
         }
@@ -502,6 +528,28 @@ impl App {
         self.sidebar.end_peek();
     }
 
+    /// First Stop tap: arm the confirm and arm a wake so `poll` lapses it if not confirmed.
+    fn arm_stop(&mut self, tx: &mut Tx) {
+        let due = tx.clock() + 2.5;
+        self.stop_due = Some(due);
+        tx.wake_at(due);
+    }
+
+    /// Second Stop tap: ask the engine to kill the run. `done` then arrives with `stopped: true`.
+    fn confirm_stop(&mut self) {
+        self.stop_due = None;
+        self.stopping = true;
+        self.send("cancel");
+    }
+
+    /// Flip the "archive sessions" toggle and tell the engine to remember it.
+    fn toggle_archive(&mut self) {
+        let want = !self.archive;
+        if self.send(&format!("a {}", if want { "on" } else { "off" })) {
+            self.archive = want;
+        }
+    }
+
     fn toggle_raw(&mut self) {
         self.raw = !self.raw;
         if !self.raw {
@@ -515,8 +563,8 @@ impl App {
 
     /// M4: `.state/<runbook>.json` for the selected runbook (base = filename without extension).
     fn state_path(&self) -> Option<String> {
-        let name = self.runbooks.get(self.selected?)?;
-        let base = name.rsplit_once('.').map_or(name.as_str(), |(b, _)| b);
+        let name = self.selected.as_deref()?;
+        let base = name.rsplit_once('.').map_or(name, |(b, _)| b);
         (!self.root.is_empty()).then(|| join_path(&self.root, &format!(".state/{base}.json")))
     }
 
@@ -608,16 +656,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             t.trailing(toolbar_button("Stream", false, |s: &mut App| s.raw = false, k))
         } else {
             t.trailing(toolbar_button("Log", s.log.is_none(), |s: &mut App| s.toggle_raw(), k))
-                .trailing(toolbar_button(
-                    if s.running { "Running…" } else { "Run" },
-                    s.running || s.selected.is_none(),
-                    |s: &mut App| {
-                        if let Some(i) = s.selected {
-                            s.start(i);
-                        }
-                    },
-                    k,
-                ))
+                .trailing(run_stop_button(s, k))
         }
     };
     let base = SplitView::new(main)
@@ -658,6 +697,33 @@ fn toolbar_button(label: &str, disabled: bool, f: fn(&mut App), k: &Kit) -> El {
     b.build(k)
 }
 
+/// Like `toolbar_button`, for a handler that needs the window clock (the Stop timer).
+fn toolbar_button_tx(label: &str, disabled: bool, f: fn(&mut App, &mut Tx), k: &Kit) -> El {
+    let b = Button::new(label).control_size(ControlSize::ExtraLarge);
+    let b = if disabled { b } else { b.on_press_tx(f) };
+    b.build(k)
+}
+
+/// The one toolbar control that is Run or Stop — it morphs, so the 390 pt bar keeps two buttons.
+/// Stop is two taps: the first arms "Confirm" (and lapses after a couple of seconds), the second
+/// sends `cancel`; "Stopping…" waits for the engine's `done`.
+fn run_stop_button(s: &App, k: &Kit) -> El {
+    if !s.running {
+        return toolbar_button_tx("Run", s.selected.is_none(), |s, _| {
+            if let Some(n) = s.selected.clone() {
+                s.start(n);
+            }
+        }, k);
+    }
+    if s.stopping {
+        return toolbar_button_tx("Stopping…", true, |_, _| {}, k);
+    }
+    if s.stop_due.is_some() {
+        return toolbar_button_tx("Confirm", false, |s, _| s.confirm_stop(), k);
+    }
+    toolbar_button_tx("Stop", false, |s, tx| s.arm_stop(tx), k)
+}
+
 fn drawer(s: &App, k: &Kit) -> El {
     let mut sb = Sidebar::new().label("Runbooks").row_height(52.0);
     if s.runbooks.is_empty() {
@@ -668,12 +734,13 @@ fn drawer(s: &App, k: &Kit) -> El {
         };
         sb = sb.child(text(msg).font(k.ty.ui).color(k.c.text_muted));
     }
-    for (i, name) in s.runbooks.iter().enumerate() {
+    for name in s.runbooks.iter() {
+        let chosen = name.clone();
         let row = SidebarRow::new(name.clone())
             .height(52.0)
-            .selected(s.selected == Some(i))
-            .on_select(move |a: &mut App, _: &mut Tx| a.selected = Some(i));
-        sb = sb.child(row.build(k).key(format!("book{i}")));
+            .selected(s.selected.as_deref() == Some(name.as_str()))
+            .on_select(move |a: &mut App, _: &mut Tx| a.selected = Some(chosen.clone()));
+        sb = sb.child(row.build(k).key(format!("book-{name}")));
     }
     // M4: past runs (newest first) under the runbooks; tapping one shows its log.
     if !s.history.is_empty() {
@@ -709,8 +776,9 @@ fn drawer(s: &App, k: &Kit) -> El {
     let think_row = SidebarRow::new(format!("thinking: {}", level(&s.thinking)))
         .height(44.0)
         .on_select(open_settings);
-    // M4: the state editor's way in, next to the model/thinking rows.
-    let state_row = SidebarRow::new(format!("state: {}", s.selected.and_then(|i| s.runbooks.get(i)).map_or("—", String::as_str)))
+    // M4: the state editor's way in, next to the model/thinking rows. Reload and the archive
+    // toggle live on the Settings screen (they're set-once, not per-run).
+    let state_row = SidebarRow::new(format!("state: {}", s.selected.as_deref().unwrap_or("—")))
         .height(44.0)
         .on_select(|a: &mut App, _: &mut Tx| a.open_state());
     let footer = col()
@@ -721,8 +789,9 @@ fn drawer(s: &App, k: &Kit) -> El {
     sb.footer(footer).build(k)
 }
 
-/// M3: full-screen model/thinking picker (PLAN-app.md §3: popover anchors don't fit at 390 pt,
-/// so the choice gets its own screen). Values go back to the engine as `m`/`t` lines.
+/// M3: full-screen settings (PLAN-app.md §3: popover anchors don't fit at 390 pt, so the choice
+/// gets its own screen): model/thinking, appearance, and the two set-once controls — reload
+/// runbooks and the archive-sessions toggle. Values go back to the engine as `m`/`t`/`a`/`r` lines.
 fn settings(s: &App, k: &Kit, layers: &mut Vec<El>) -> El {
     let options: Vec<ComboboxOption> =
         s.models.iter().map(|m| ComboboxOption::new(m.clone(), m.clone())).collect();
@@ -750,6 +819,18 @@ fn settings(s: &App, k: &Kit, layers: &mut Vec<El>) -> El {
 
     let appearance = appearance(s, k);
 
+    // Re-scan `runbooks/` and redraw the list; the engine re-emits `menu`.
+    let reload = Button::new("Reload runbooks")
+        .control_size(ControlSize::ExtraLarge)
+        .expanded(true)
+        .on_press(|a: &mut App| { a.send("r"); })
+        .build(k);
+    // Keep finished runs out of the OpenCode app's session list (the engine archives them).
+    let archive = Switch::new(s.archive)
+        .label("archive sessions")
+        .on_toggle(|a: &mut App| a.toggle_archive())
+        .build(k);
+
     let body = col()
         .key("settings")
         .w_full()
@@ -760,7 +841,11 @@ fn settings(s: &App, k: &Kit, layers: &mut Vec<El>) -> El {
         .child(text("thinking".to_owned()).font(k.ty.small).color(k.c.text_muted))
         .child(thinking)
         .child(text("appearance".to_owned()).font(k.ty.small).color(k.c.text_muted))
-        .child(appearance);
+        .child(appearance)
+        .child(text("runbooks".to_owned()).font(k.ty.small).color(k.c.text_muted))
+        .child(col().key("reload-runbooks").child(reload))
+        .child(text("sessions".to_owned()).font(k.ty.small).color(k.c.text_muted))
+        .child(col().padding(4.0).key("archive-toggle").child(archive));
     col().key("settings-scroll").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(body)
 }
 
@@ -874,9 +959,15 @@ fn verify_el(s: &App, k: &Kit) -> El {
 }
 
 fn summary_el(sum: &Summary, k: &Kit) -> El {
+    let (label, color) = if sum.stopped {
+        ("■ stopped", k.c.warning.fg)
+    } else if sum.ok {
+        ("✓ done", k.c.success.fg)
+    } else {
+        ("✗ failed", k.c.danger.fg)
+    };
     let line = format!(
-        "{} exit · {:.1}s · {}/{} tok · ${:.4}",
-        if sum.ok { "✓ done" } else { "✗ failed" },
+        "{label} exit · {:.1}s · {}/{} tok · ${:.4}",
         sum.ms as f64 / 1000.0,
         sum.in_tok,
         sum.out_tok,
@@ -885,7 +976,7 @@ fn summary_el(sum: &Summary, k: &Kit) -> El {
     Card::new()
         .title(line, None)
         .description(sum.delta.as_ref().map_or("first run".to_owned(), |(t, tok)| format!("vs previous run: {t} time · {tok} tokens")))
-        .accent(if sum.ok { k.c.success.fg } else { k.c.danger.fg })
+        .accent(color)
         .build(k)
 }
 
@@ -910,7 +1001,7 @@ fn raw_view(s: &App, k: &Kit) -> El {
 fn seed(s: &mut App) {
     s.runbooks = vec!["_selftest.md".to_owned(), "stepwright.txt".to_owned()];
     s.root = "runbooks".to_owned();
-    s.selected = Some(0);
+    s.selected = Some("_selftest.md".to_owned());
     s.model = "dotblue/deepseek/deepseek-v4.1-flash".to_owned();
     s.thinking = "medium".to_owned();
     s.models = vec![
@@ -933,7 +1024,7 @@ fn seed(s: &mut App) {
         Verify { item: "Read woke.cmd with the read tool".to_owned(), pass: true, note: "4 lines, chcp + node runner.mjs".to_owned() },
         Verify { item: "Run node --version".to_owned(), pass: true, note: "v22.17.0".to_owned() },
     ];
-    s.summary = Some(Summary { ok: true, ms: 3441, in_tok: 21643, out_tok: 446, cost: 0.0, delta: Some(("-31%".to_owned(), "+2%".to_owned())) });
+    s.summary = Some(Summary { ok: true, stopped: false, ms: 3441, in_tok: 21643, out_tok: 446, cost: 0.0, delta: Some(("-31%".to_owned(), "+2%".to_owned())) });
     s.history = vec![
         Hist { runbook: "_selftest.md".to_owned(), ok: true, verify: "4/4".to_owned(), ms: 6512, in_tok: 26730, out_tok: 939, at: "12:48".to_owned(), log: "runbooks/logs/_selftest-2026-11-29T05-48-18-303Z.jsonl".to_owned() },
         Hist { runbook: "_selftest.md".to_owned(), ok: false, verify: "3/4".to_owned(), ms: 9330, in_tok: 28410, out_tok: 982, at: "12:49".to_owned(), log: "runbooks/logs/_selftest-2026-11-29T05-49-00-843Z.jsonl".to_owned() },

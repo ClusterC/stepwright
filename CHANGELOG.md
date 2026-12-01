@@ -16,9 +16,16 @@ First public cut. The window, the engine and the runbook contract in one repo.
   the previous run of the same runbook.
 - **Drawer**: runbook list, the remembered model and thinking level, and recent runs from
   `logs/index.jsonl` (tapping one opens its log).
-- **Settings**: the model picker, the thinking level, and appearance (system / light / dark,
-  remembered in `.state/_appearance.txt`). A separate **State** screen edits
-  `.state/<runbook>.json`, validating the JSON before it saves.
+- **Settings**: the model picker, the thinking level, appearance (system / light / dark,
+  remembered in `.state/_appearance.txt`), and two set-once controls — **Reload runbooks**, which
+  re-scans `runbooks/` while keeping the selected runbook by name, and an **archive sessions**
+  toggle that keeps the sessions scripted runs create out of `opencode`'s session list by archiving
+  each one (`a on` / `a off`, remembered in `.state/_archive.txt`, reversible). A separate
+  **State** screen edits `.state/<runbook>.json`, validating the JSON before it saves.
+- **Stop**: while a run streams the Run button becomes **Stop**; two taps cancel it. Stop kills the
+  run's whole process tree (`taskkill /T`), so the agent really dies rather than lingering orphaned,
+  and a stopped run is not written to `logs/index.jsonl`. The `done` event carries `stopped: true`
+  and the summary card reads "stopped".
 - **The engine** (`engine/runner.mjs`): dependency-free Node, runnable as a plain CLI
   (`node engine/runner.mjs`, `node engine/runner.mjs <file>`) or as a GUI backend (`--ui`). The
   contract is [`docs/UI-CONTRACT.md`](docs/UI-CONTRACT.md).
@@ -38,6 +45,8 @@ First public cut. The window, the engine and the runbook contract in one repo.
   resetting to `system` on every launch.
 - Changing appearance no longer leaves the title bar on the old colour until a restart: Windows 10
   keeps the caption it last drew, so the DWM attribute is followed by a `WM_NCACTIVATE` bounce.
+- Closing the window mid-run no longer leaves the agent running orphaned: the engine's stdin closes
+  with the app and it kills the run's process tree.
 
 ### Notes
 

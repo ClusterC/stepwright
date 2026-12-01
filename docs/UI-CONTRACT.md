@@ -24,15 +24,24 @@ answer, then `\n`:
 | a path that exists | that file, wherever it is |
 | `m <model-id>` | remember this model for later runs (`m default` clears it) |
 | `t <low\|medium\|high\|...>` | remember this thinking variant (`t default` clears it) |
+| `a on` / `a off` | archive each finished run's session, or don't (remembered) |
+| `r` | re-scan `runbooks/` and emit `menu` again (a reload) |
+| `cancel` | stop the running run now |
 | `q`, or an empty line on the menu | quit |
 | anything else | the engine prints an error to stderr and re-asks the menu |
+
+`cancel` is the exception to "one line per ask": it is read **while a run is streaming**, when no
+`ask` is pending, so it never collides with a menu answer. The engine kills the whole child process
+tree (on Windows a plain kill leaves the `opencode` grandchild alive), does not write the run to
+`logs/index.jsonl`, and emits `done` with `stopped: true`. `r` is an ordinary menu answer (send it
+while the engine is at the menu); the next `menu` carries the fresh list.
 
 `m <model>` and `t <level>` exist **only** in `--ui` mode — they are what lets a GUI set the
 model without replaying the picker's filter-then-number dialogue. `m` must be an id from the last
 `menu` event's `models`; `t` must be one of `variants` for the model already set, so set the model
 first. An unknown value comes back as an `error` event and the model/thinking is left as it was.
-With no `--ui`, `m` and `t` open the interactive pickers, which ask over `ask` like everything
-else.
+`a` is `--ui`-only too. With no `--ui`, `m` and `t` open the interactive pickers, which ask over
+`ask` like everything else.
 
 When stdin is closed the engine treats the menu answer as `q` and exits — a UI that dies does not
 leave the engine hanging.
@@ -41,12 +50,12 @@ leave the engine hanging.
 
 | `type` | fields | what a UI does with it |
 |---|---|---|
-| `menu` | `runbooks[]` (file names, sorted), `model`, `thinking`, `root`, `models[]`, `variants[]` | draw the runbook list and the remembered model/level. `models`/`variants` are present in `--ui` only. Arrives again after `m`/`t`, with the new value. |
+| `menu` | `runbooks[]` (file names, sorted), `model`, `thinking`, `root`, `archive` (bool), `models[]`, `variants[]` | draw the runbook list and the remembered model/level/archive. `models`/`variants` are present in `--ui` only. Arrives again after `m`/`t`/`a`/`r`, with the new value. |
 | `ask` | `id` (1, 2, 3…), `prompt` | show `prompt` and send one line back. Non-`--ui` pickers use this too. |
 | `run_start` | `runbook` (path relative to `root` when it is inside it), `model` (`id#variant`, or `default`), `log` (absolute path of this run's log) | open the run screen; use `log` to find the raw log later. |
 | `block` | `kind` + the fields below | append one card to the stream, in order |
 | `verify` | `items[{item, pass, note}]` | draw the check list. Emitted once per run, before `done`, even when it is empty. |
-| `done` | `ok` (bool), `ms`, `inTok`, `outTok`, `cost`, `delta` | the verdict card. `delta` is `{time, tokens}` — percentage strings like `"-12%"`, `"+5%"` — or `null` on the first run. |
+| `done` | `ok` (bool), `stopped` (bool), `ms`, `inTok`, `outTok`, `cost`, `delta` | the verdict card. `stopped` is `true` when a `cancel` ended the run (then `ok` is `false` and nothing was written to `logs/index.jsonl`). `delta` is `{time, tokens}` — percentage strings like `"-12%"`, `"+5%"` — or `null` on the first run. |
 | `error` | `message` | a red bar; not necessarily fatal (the run may continue, or the menu may re-ask) |
 
 `block` kinds:
@@ -59,7 +68,12 @@ leave the engine hanging.
 | `finish` | `reason`, `input`, `output`, `cost` | one step's token/cost totals |
 
 Ordering is guaranteed and nothing arrives after `done`. `done` is emitted even for a failed run
-(`ok: false`), and always after `verify`.
+(`ok: false`) and even when the run never started (a missing file or a spawn failure): those come
+after an empty `verify` too, so a UI can always clear its "running" state. A `cancel`led run ends
+the same way, with `stopped: true`.
+
+The engine never writes a `cancel`led run to `logs/index.jsonl` (or a too-early `error`); only a
+real end to a started run is logged.
 
 ## What "ok" means
 
@@ -86,6 +100,7 @@ Everything is under `root` (`STEPWRIGHT_ROOT`, else the engine's own folder):
 | `.state/<runbook>.json` | the `state` object from the last **successful** run, pretty-printed; written only for keys listed in the runbook's front-matter `state:` |
 | `.state/_model.txt` | the remembered model (empty file = opencode's default) |
 | `.state/_thinking.txt` | the remembered variant (empty = default) |
+| `.state/_archive.txt` | `on` when finished sessions are archived (`a on`), else empty |
 
 `ts` is the run's start time as ISO-8601 with `:` and `.` replaced by `-`
 (`2026-11-29T15-21-43-123Z`), which makes it usable in a file name while `index.jsonl`'s `ts`
@@ -96,6 +111,14 @@ Deleting `.state/` makes runs stateless; deleting `logs/index.jsonl` only loses 
 
 `root` in the `menu` event is what the engine resolved — show it, so a user who set
 `STEPWRIGHT_ROOT` can see which folder is being read.
+
+## Archiving sessions
+
+With `a on`, after every run (stopped or not) the engine asks the OpenCode service to mark that
+run's session `archived`, so it drops out of the OpenCode app's session list. The session is not
+deleted — it stays reachable under the app's Archived filter — and the id comes from the run's own
+NDJSON events. The `--archived` flag `opencode run` advertises does **not** set this flag, which is
+why the engine does it with a follow-up API call.
 
 ## Two contracts to keep in mind
 
