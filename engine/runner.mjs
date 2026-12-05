@@ -63,7 +63,11 @@ rl.on("line", (line) => {
 
 function runbooks() {
   if (!existsSync(RUNBOOK_DIR)) return [];
-  return readdirSync(RUNBOOK_DIR).filter((f) => EXTS.includes(extname(f).toLowerCase())).sort();
+  // README.md documents the folder, not a runbook: pressing Run on it would send the docs to the
+  // model as a prompt and end in "no result block".
+  return readdirSync(RUNBOOK_DIR)
+    .filter((f) => EXTS.includes(extname(f).toLowerCase()) && !/^readme\./i.test(f))
+    .sort();
 }
 
 // --- front-matter + state ------------------------------------------------

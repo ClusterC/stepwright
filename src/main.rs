@@ -15,7 +15,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{OnceLock, atomic::{AtomicU8, Ordering}};
 
 use rune::{
@@ -325,15 +325,31 @@ fn poll(s: &mut App, clock: f64, _: &mut Tx) -> bool {
         s.stop_due = None;
     }
     let mut events = Vec::new();
+    let mut dead = false;
     if let Some(e) = &s.engine {
-        while let Ok(v) = e.rx.try_recv() {
-            events.push(v);
+        loop {
+            match e.rx.try_recv() {
+                Ok(v) => events.push(v),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    dead = true;
+                    break;
+                }
+            }
         }
     }
     for v in &events {
         apply(s, v);
     }
-    !events.is_empty() || lapsed
+    // The engine exited (crash, or its stdin closed): without this the last state sticks — the
+    // toolbar keeps saying "Stopping…" or stays on Stop and nothing explains why.
+    if dead {
+        s.engine = None;
+        s.running = false;
+        s.stopping = false;
+        s.error = Some("engine stopped (node engine/runner.mjs --ui)".to_owned());
+    }
+    !events.is_empty() || lapsed || dead
 }
 
 fn apply(s: &mut App, v: &Value) {
@@ -472,7 +488,8 @@ fn load_history(s: &mut App) {
             ms: v["ms"].as_u64().unwrap_or(0),
             in_tok: v["inTok"].as_u64().unwrap_or(0),
             out_tok: v["outTok"].as_u64().unwrap_or(0),
-            at: ts.get(11..16).unwrap_or("").to_owned(),
+            // ISO `2026-12-05T07:16:12Z` → `12-05 07:16`: the time alone is ambiguous across days.
+            at: ts.get(5..16).unwrap_or("").replace('T', " "),
             log,
             runbook,
         });

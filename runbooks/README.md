@@ -46,6 +46,9 @@ exactly one fenced block tagged `result`, and nothing after it:
   items.
 - `state` appears only when the front-matter has `state:`. It must contain **only** those keys.
 - Use `pass: false` honestly. A failing check is the feature; it fails the run and saves nothing.
+- A step your runbook tells the run to skip (nothing to post, no change, not applicable) is still
+  `pass: true` with a `note` saying so. Mark a step `pass: true` when it was done or correctly not
+  needed; `pass: false` means something could not be done or checked.
 
 A run is marked done only if the process exited 0 **and** no `error` event arrived **and** the
 verify list is non-empty and fully passing. Otherwise the app shows `! failed`, the drawer still
