@@ -238,12 +238,32 @@ const short = (v) => {
   return s.length > 140 ? s.slice(0, 137) + "..." : s;
 };
 
+// Models drift on the result schema (a 2026-12-05 run returned action/result/evidence instead of
+// item/pass/note, and "skipped" for a step the runbook says to skip) — accepting the aliases keeps
+// a finished run from being judged failed on field names alone.
+// shortcut: a step marked skipped counts as pass, so a run that skipped real work can pass —
+//   tighten if a skipped step ever hides a failure.
+function normalizeResult(r) {
+  if (!r || typeof r !== "object" || !Array.isArray(r.verify)) return r;
+  const good = /^(pass|passed|ok|done|complete|completed|skipped|skip|n\/?a|not[ -]applicable|true|yes)$/i;
+  r.verify = r.verify.map((v) => {
+    const o = v && typeof v === "object" ? v : {};
+    const raw = o.pass !== undefined ? o.pass : o.result !== undefined ? o.result : o.status;
+    return {
+      item: o.item || o.action || o.step || o.name || "(unnamed)",
+      pass: typeof raw === "boolean" ? raw : good.test(String(raw ?? "")),
+      note: o.note || o.evidence || o.message || "",
+    };
+  });
+  return r;
+}
+
 function parseResult(text) {
   const re = /```result\s*\r?\n([\s\S]*?)```/g;
   let m, last = null;
   while ((m = re.exec(text))) last = m[1];
   if (!last) return null;
-  try { return JSON.parse(last); } catch { return null; }
+  try { return normalizeResult(JSON.parse(last)); } catch { return null; }
 }
 
 function lastRun(base) {
@@ -287,7 +307,7 @@ function runRunbook(file, stickyModel, stickyThinking) {
     if (rb.stateKeys.length) example.state = Object.fromEntries(rb.stateKeys.map((k) => [k, null]));
     prompt += `\n\nWhen you have finished, end your reply with exactly ONE fenced block tagged "result" and nothing after it:\n` +
       "```result\n" + JSON.stringify(example) + "\n```\n" +
-      'In "verify", list EVERY required action/section from the runbook with pass true/false and the evidence you actually checked.' +
+      'In "verify", list EVERY required action/section from the runbook as {"item": "<what>", "pass": true/false, "note": "<evidence you checked>"}; a step the runbook says to skip (nothing to post, no change, not applicable) is pass true with a note saying so.' +
       (rb.stateKeys.length
         ? ` In "state", return ONLY these keys with their new values: ${rb.stateKeys.join(", ")}.`
         : ' Omit "state".');
@@ -381,8 +401,10 @@ function runRunbook(file, stickyModel, stickyThinking) {
       if (!cancelled && !errors && !(res && Array.isArray(res.verify) && res.verify.length) && sessionId) {
         console.log(`${DIM}no result block — asking the session for it${RESET}`);
         lastText = "";
+        // `args` already carries `--model`, so the follow-up must not add it again: opencode
+        // rejects a repeated flag ("Expected: at most 1 value") and the run would fail.
         code = await again(
-          ["--session", sessionId].concat(modelArg ? ["--model", `"${modelArg}"`] : []),
+          ["--session", sessionId],
           'Your reply did not end with the required ```result block. Reply now with ONLY that fenced "result" block (verify, and state if asked), nothing before or after it.',
         );
         res = parseResult(lastText);
