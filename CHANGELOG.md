@@ -3,7 +3,7 @@
 Notable changes to `stepwright`. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers are the ones in `Cargo.toml`.
 
-## [0.1.0] — unreleased
+## [0.1.0] — 2026-12-05
 
 First public cut. The window, the engine and the runbook contract in one repo.
 
@@ -49,6 +49,18 @@ First public cut. The window, the engine and the runbook contract in one repo.
   keeps the caption it last drew, so the DWM attribute is followed by a `WM_NCACTIVATE` bounce.
 - Closing the window mid-run no longer leaves the agent running orphaned: the engine's stdin closes
   with the app and it kills the run's process tree.
+- A run that did its work could still be reported **failed**. The result block was read only as
+  `item`/`pass`/`note`, so a block that named its items `action`/`result`/`evidence` — or that marked
+  a step the runbook says to skip (nothing to post, no change) as `skipped` — was scored `0/N`. Both
+  shapes are read now, the prompt states the keys, and a skipped step counts as passing.
+- The retry that asks a session for a missing `result` block passed `--model` on top of the one
+  already in the command line; `opencode` rejects a repeated flag, so that retry never ran.
+- `runbooks/README.md` was listed and runnable as a runbook; it is documentation, and Run on it sent
+  the docs to the model. The folder's `README.md` is skipped now.
+- The toolbar could stay on **Stopping…** (or keep **Stop** up) forever when the engine exited: the
+  app never noticed the end of its output stream, which it does now, with a message saying so.
+- Recent runs showed only `HH:MM`, so two attempts from different days looked identical; the row
+  shows the date too (`12-05 07:16`).
 
 ### Notes
 
